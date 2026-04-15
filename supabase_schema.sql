@@ -61,6 +61,8 @@ CREATE TABLE IF NOT EXISTS fights (
   event_id UUID REFERENCES events(id) ON DELETE CASCADE,
   fighter_a_id UUID REFERENCES fighters(id),
   fighter_b_id UUID REFERENCES fighters(id),
+  fighter_a_odds INTEGER,
+  fighter_b_odds INTEGER,
   order_index INTEGER DEFAULT 0,
   rounds_count INTEGER DEFAULT 3,
   card_type TEXT DEFAULT 'main', -- 'main' (Principal), 'prelim' (Preliminar)
@@ -71,18 +73,32 @@ CREATE TABLE IF NOT EXISTS fights (
   created_at TIMESTAMP WITH TIME ZONE DEFAULT TIMEZONE('utc'::text, NOW()) NOT NULL
 );
 
+ALTER TABLE fights ADD COLUMN IF NOT EXISTS fighter_a_odds INTEGER;
+ALTER TABLE fights ADD COLUMN IF NOT EXISTS fighter_b_odds INTEGER;
+
 -- 7. Predictions Table
 CREATE TABLE IF NOT EXISTS predictions (
   id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
   user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE,
   fight_id UUID REFERENCES fights(id) ON DELETE CASCADE,
+  prediction_scope TEXT DEFAULT 'match' CHECK (prediction_scope IN ('match', 'event')),
   winner_id UUID REFERENCES fighters(id),
   method TEXT,
   round INTEGER,
+  winner_points INTEGER DEFAULT 0,
+  method_points INTEGER DEFAULT 0,
+  round_points INTEGER DEFAULT 0,
   points_earned INTEGER DEFAULT 0,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT TIMEZONE('utc'::text, NOW()) NOT NULL,
-  UNIQUE(user_id, fight_id)
+  UNIQUE(user_id, fight_id, prediction_scope)
 );
+
+ALTER TABLE predictions
+  ADD COLUMN IF NOT EXISTS prediction_scope TEXT DEFAULT 'match'
+  CHECK (prediction_scope IN ('match', 'event')),
+  ADD COLUMN IF NOT EXISTS winner_points INTEGER DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS method_points INTEGER DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS round_points INTEGER DEFAULT 0;
 
 -- 8. Challenges Table
 CREATE TABLE IF NOT EXISTS challenges (
@@ -115,6 +131,15 @@ CREATE POLICY "Users can update own profile." ON profiles FOR UPDATE USING (auth
 CREATE POLICY "Predictions are viewable by everyone." ON predictions FOR SELECT USING (true);
 CREATE POLICY "Users can insert their own predictions." ON predictions FOR INSERT WITH CHECK (auth.uid() = user_id);
 CREATE POLICY "Users can update their own predictions." ON predictions FOR UPDATE USING (auth.uid() = user_id);
+CREATE POLICY "Admins have full access to predictions." ON predictions FOR ALL USING (
+  EXISTS (SELECT 1 FROM profiles WHERE id = auth.uid() AND role = 'admin')
+);
+CREATE POLICY "Admins can insert any prediction." ON predictions FOR INSERT WITH CHECK (
+  EXISTS (SELECT 1 FROM profiles WHERE id = auth.uid() AND role = 'admin')
+);
+CREATE POLICY "Admins can update any prediction." ON predictions FOR UPDATE USING (
+  EXISTS (SELECT 1 FROM profiles WHERE id = auth.uid() AND role = 'admin')
+);
 
 -- Challenges Policies
 CREATE POLICY "Challenges are viewable by involved parties." ON challenges FOR SELECT USING (
@@ -127,7 +152,28 @@ CREATE POLICY "Users can update their involved challenges." ON challenges FOR UP
   auth.uid() = challenger_id OR auth.uid() = challenged_id
 );
 
+ALTER TABLE challenges
+  ADD COLUMN IF NOT EXISTS event_id UUID REFERENCES events(id),
+  ADD COLUMN IF NOT EXISTS stake_amount INTEGER DEFAULT 5,
+  ADD COLUMN IF NOT EXISTS prize_amount INTEGER DEFAULT 9,
+  ADD COLUMN IF NOT EXISTS house_fee_percent INTEGER DEFAULT 10,
+  ADD COLUMN IF NOT EXISTS cancellation_fee_percent INTEGER DEFAULT 30,
+  ADD COLUMN IF NOT EXISTS match_type TEXT DEFAULT 'manual' CHECK (match_type IN ('manual','automatic'));
+
 -- Admin Policies
+CREATE POLICY "Admins have full access to challenges." ON challenges FOR ALL USING (
+  EXISTS (SELECT 1 FROM profiles WHERE id = auth.uid() AND role = 'admin')
+);
+CREATE POLICY "Admins can insert any challenge." ON challenges FOR INSERT WITH CHECK (
+  EXISTS (SELECT 1 FROM profiles WHERE id = auth.uid() AND role = 'admin')
+);
+CREATE POLICY "Admins can update any challenge." ON challenges FOR UPDATE USING (
+  EXISTS (SELECT 1 FROM profiles WHERE id = auth.uid() AND role = 'admin')
+);
+CREATE POLICY "Admins can view all challenges." ON challenges FOR SELECT USING (
+  EXISTS (SELECT 1 FROM profiles WHERE id = auth.uid() AND role = 'admin')
+);
+
 CREATE POLICY "Admins have full access to events." ON events FOR ALL USING (
   EXISTS (SELECT 1 FROM profiles WHERE id = auth.uid() AND role = 'admin')
 );
